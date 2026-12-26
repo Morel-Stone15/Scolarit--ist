@@ -1,0 +1,96 @@
+/* Premium UI styles */
+
+:root {
+  --primary-hue: 220; /* cool blue */
+  --primary-saturation: 70%;
+  --primary-lightness: 55%;
+  --gradient: linear-gradient(135deg, hsl(var(--primary-hue), var(--primary-saturation), 65%), hsl(var(--primary-hue), var(--primary-saturation), 45%));
+  --card-bg: rgba(255, 255, 255, 0.15);
+  --card-blur: 8px;
+  --border-radius: 12px;
+  --shadow: 0 8px 32px rgba(0, 0, 0, 0.12);
+}
+
+/* Dark mode variables */
+body.dark {
+  --primary-hue: 260;
+  --primary-saturation: 60%;
+  --primary-lightness: 45%;
+  --gradient: linear-gradient(135deg, hsl(var(--primary-hue), var(--primary-saturation), 55%), hsl(var(--primary-hue), var(--primary-saturation), 35%));
+  --card-bg: rgba(0, 0, 0, 0.25);
+  --card-blur: 12px;
+  --shadow: 0 8px 32px rgba(0, 0, 0, 0.4);
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  font-family: 'Inter', sans-serif;
+  background: var(--gradient);
+  backdrop-filter: blur(4px);
+  color: #fff;
+  -webkit-font-smoothing: antialiased;
+}
+
+header.header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 1rem 2rem;
+  background: rgba(255,255,255,0.05);
+  backdrop-filter: blur(8px);
+}
+
+header.header h1 {
+  margin: 0;
+  font-weight: 600;
+  font-size: 1.5rem;
+}
+
+button.theme-toggle {
+  background: none;
+  border: none;
+  font-size: 1.4rem;
+  cursor: pointer;
+  color: #fff;
+  transition: transform 0.2s;
+}
+button.theme-toggle:hover { transform: scale(1.2); }
+
+main.main {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2rem;
+  justify-content: center;
+  padding: 2rem;
+}
+
+section.card {
+  background: var(--card-bg);
+  border-radius: var(--border-radius);
+  padding: 1.5rem 2rem;
+  min-width: 260px;
+  max-width: 320px;
+  box-shadow: var(--shadow);
+  backdrop-filter: blur(var(--card-blur));
+  transition: transform 0.3s, box-shadow 0.3s;
+}
+section.card:hover {
+  transform: translateY(-4px) scale(1.02);
+  box-shadow: 0 12px 48px rgba(0,0,0,0.2);
+}
+
+section.card h2 {
+  margin-top: 0;
+  font-weight: 500;
+  font-size: 1.2rem;
+  color: hsl(var(--primary-hue), var(--primary-saturation), 80%);
+}
+
+footer.footer {
+  text-align: center;
+  padding: 1rem;
+  font-size: 0.9rem;
+  opacity: 0.8;
+}

@@ -1,0 +1,23 @@
+{
+  "expo": {
+    "name": "IST Vérificateur",
+    "slug": "ist-verifier",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "splash": {
+      "backgroundColor": "#0A1F3F"
+    },
+    "android": {
+      "package": "com.ist.verifier",
+      "permissions": ["CAMERA"]
+    },
+    "plugins": [
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Autoriser la caméra pour scanner les QR codes des diplômes."
+        }
+      ]
+    ]
+  }
+}

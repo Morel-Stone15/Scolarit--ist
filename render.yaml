@@ -1,0 +1,35 @@
+# ═══════════════════════════════════════════════════════════════════════════
+#  Alternative au VPS : déploiement Render.com avec le domaine ist-ga.com
+#  (un seul service : API + site web + page étudiant, disque persistant)
+#
+#  Après création du service, ajoutez dans Render > Settings > Custom Domains :
+#     ist-ga.com   et   www.ist-ga.com
+# ═══════════════════════════════════════════════════════════════════════════
+
+services:
+  - type: web
+    name: ist-ga
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    plan: starter
+    healthCheckPath: /api/v1/health
+    domains:
+      - ist-ga.com
+      - www.ist-ga.com
+    disk:
+      name: ist-data
+      mountPath: /data
+      sizeGB: 2
+    envVars:
+      - key: DATABASE_URL
+        value: sqlite:////data/ist_diplomes.db
+      - key: MEDIA_DIR
+        value: /data/media
+      - key: VERIFY_BASE_URL
+        value: https://ist-ga.com
+      - key: ALLOWED_ORIGINS
+        value: https://ist-ga.com,https://www.ist-ga.com
+      - key: PUBLIC_DOCS
+        value: "false"
+      - key: SECRET_KEY
+        generateValue: true

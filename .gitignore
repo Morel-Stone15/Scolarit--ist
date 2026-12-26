@@ -1,0 +1,33 @@
+# Environnements et dépendances
+.venv/
+venv/
+node_modules/
+**/node_modules/
+__pycache__/
+**/__pycache__/
+*.py[cod]
+
+# Builds et exécutables
+build/
+dist/
+web/dist/
+*.exe
+*.zip
+*.cer
+
+# Données locales, secrets et documents personnels
+.env
+.env.*
+!.env.example
+backend/.fernet_key
+backend/ist_diplomes.db
+backend/media/
+deploy/data/
+desktop/desktop_config.json
+DIPLÔMES 2025/
+latest_diploma_preview.png
+
+# IDE / Système
+.vscode/
+.DS_Store
+Thumbs.db

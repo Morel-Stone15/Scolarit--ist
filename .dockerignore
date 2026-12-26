@@ -1,0 +1,21 @@
+# Fichiers exclus de l'image Docker (accélère le build et protège les données locales)
+.git
+.vscode
+.venv
+**/__pycache__
+**/*.pyc
+**/node_modules
+build
+dist
+web/dist
+desktop
+mobile
+DIPLÔMES 2025
+*.zip
+*.exe
+*.cer
+backend/ist_diplomes.db
+backend/.fernet_key
+backend/media
+deploy/data
+.env

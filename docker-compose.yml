@@ -1,0 +1,46 @@
+# ═══════════════════════════════════════════════════════════════════════════
+#  IST Diplômes — Déploiement sur un serveur (VPS) pour https://ist-ga.com
+#
+#  Utilisation (sur le serveur, dans le dossier du projet) :
+#     cp .env.example .env        # puis modifier SECRET_KEY
+#     docker compose up -d --build
+#
+#  Caddy obtient et renouvelle automatiquement le certificat HTTPS
+#  (Let's Encrypt) pour ist-ga.com et www.ist-ga.com.
+# ═══════════════════════════════════════════════════════════════════════════
+
+services:
+  api:
+    build: .
+    container_name: ist-api
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_URL: sqlite:////data/ist_diplomes.db
+      MEDIA_DIR: /data/media
+      WEB_DIST_DIR: /app/web/dist
+      VERIFY_BASE_URL: ${PUBLIC_URL:-https://ist-ga.com}
+    volumes:
+      - ./deploy/data:/data
+      - ./deploy/downloads:/app/web/dist/downloads
+    expose:
+      - "8000"
+
+  caddy:
+    image: caddy:2
+    container_name: ist-caddy
+    restart: unless-stopped
+    depends_on:
+      - api
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  caddy_data:
+  caddy_config:

@@ -1,0 +1,198 @@
+import os
+import json
+import base64
+import hashlib
+import qrcode
+from datetime import datetime
+from io import BytesIO
+from cryptography.fernet import Fernet
+from urllib.parse import quote
+
+def _enum_value(v) -> str:
+    """Normalize an Enum instance or raw string like 'Mention.BIEN' to its plain value."""
+    if v is None:
+        return ""
+    val = v.value if hasattr(v, "value") else str(v)
+    if "." in val:
+        val = val.split(".")[-1]
+    return val.strip()
+
+
+def _load_or_create_fernet_key() -> bytes:
+    """Load FERNET_KEY from env, or persist one in MEDIA_DIR so tokens survive restarts."""
+    env_key = os.getenv("FERNET_KEY")
+    if env_key:
+        return env_key.encode() if isinstance(env_key, str) else env_key
+
+    from pathlib import Path
+    base_dir = Path(os.environ.get("MEDIA_DIR") or (Path(__file__).resolve().parent.parent.parent))
+    key_file = base_dir / ".fernet_key"
+    try:
+        if key_file.exists():
+            stored = key_file.read_bytes().strip()
+            if stored:
+                return stored
+        key = Fernet.generate_key()
+        key_file.parent.mkdir(parents=True, exist_ok=True)
+        key_file.write_bytes(key)
+        return key
+    except OSError:
+        return Fernet.generate_key()
+
+
+_FERNET_KEY = _load_or_create_fernet_key()
+_fernet = Fernet(_FERNET_KEY)
+
+
+# ── Server base URL for verification (configurable) ─────────────────────────
+# En production : https://ist-ga.com (variable d'environnement VERIFY_BASE_URL).
+VERIFY_BASE_URL = os.getenv("VERIFY_BASE_URL", "http://127.0.0.1:8000").strip().rstrip("/")
+
+
+def encrypt_data(data: dict) -> str:
+    """Encrypt a dict to a base64 Fernet token string."""
+    json_bytes = json.dumps(data, ensure_ascii=False, default=str).encode("utf-8")
+    encrypted = _fernet.encrypt(json_bytes)
+    return encrypted.decode("utf-8")
+
+
+def decrypt_data(token: str) -> dict:
+    """Decrypt a Fernet token string back to a dict."""
+    decrypted = _fernet.decrypt(token.encode("utf-8"))
+    return json.loads(decrypted.decode("utf-8"))
+
+
+def hash_file(path: str) -> str:
+    """Return SHA-256 hex digest of a file."""
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(8192), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def generate_qrcode(
+    data: dict,
+    output_path: str,
+    logo_path: str | None = None,
+    token: str | None = None,
+) -> str:
+    """
+    Generate a plain QR code PNG that encodes a verification URL.
+    The QR code is simple — NO logo, NO photo embedded.
+    Returns the output file path.
+    """
+    # Build the verification URL from serial number
+    serial = data.get("serial", "unknown")
+    verify_url = f"{VERIFY_BASE_URL}/verify/{serial}"
+    if token:
+        verify_url = f"{verify_url}?t={quote(token, safe='')}"
+
+    # Build QR
+    qr = qrcode.QRCode(
+        version=None,
+        error_correction=qrcode.constants.ERROR_CORRECT_M,
+        box_size=10,
+        border=4,
+    )
+    qr.add_data(verify_url)
+    qr.make(fit=True)
+
+    # Generate QR code as PNG — plain black and white, NO logo
+    img = qr.make_image(fill_color="#0A1F3F", back_color="white").convert("RGB")
+
+    # Write PNG to output_path
+    parent_dir = os.path.dirname(output_path)
+    if parent_dir:
+        os.makedirs(parent_dir, exist_ok=True)
+    img.save(output_path)
+    return output_path
+
+
+def _filiere_from_speciality(speciality) -> str:
+    if not speciality:
+        return "Informatique"
+    dept = (getattr(speciality, "department", "") or "").lower()
+    code = (getattr(speciality, "code", "") or "").upper()
+    return (
+        "Management"
+        if "management" in dept or code in {"MGE", "GFC", "MKT", "GRH", "MPR"}
+        else "Informatique"
+    )
+
+
+def _normalize_gender_label(raw_gender) -> str:
+    val = _enum_value(raw_gender).strip()
+    low = val.lower()
+    if low in {"m", "h", "homme", "masculin", "male", "mr"}:
+        return "Masculin"
+    if low in {"f", "femme", "feminin", "féminin", "female", "mme", "mlle"}:
+        return "Féminin"
+    return val or "Non renseigné"
+
+
+def build_qrcode_payload(student, diploma, speciality, template) -> dict:
+    """Build the structured payload dict to encode in the QR code."""
+    gender_label = _normalize_gender_label(getattr(student, "gender", None))
+    matricule_val = (getattr(student, "matricule", None) or "").strip()
+    return {
+        "v": "1.1",
+        "issuer": "IST",
+        "serial": diploma.serial_number,
+        "matricule": matricule_val,
+        "sexe": gender_label,
+        "certificate": {
+            "kind": "ACTE_DE_REUSSITE",
+            "document": "Certificat de validation de formation",
+            "status": "VALID",
+        },
+        "student": {
+            "matricule": matricule_val,
+            "name": f"{student.last_name} {student.first_name}",
+            "birth_date": str(student.birth_date),
+            "birth_place": student.birth_place,
+            "nationality": student.nationality,
+            "gender": gender_label,
+            "sexe": gender_label,
+        },
+        "diploma": {
+            "type": _enum_value(template.level) if template else "LICENCE",
+            "full_title": template.full_title if template else "",
+            "filiere": getattr(diploma, "filiere", None) or _filiere_from_speciality(speciality),
+            "speciality": getattr(diploma, "option_name", None) or (
+                speciality.name if speciality else ""
+            ),
+            "mention": _enum_value(diploma.mention),
+            "score": diploma.gpa_score,
+            "obtention_date": str(diploma.obtention_date),
+            "academic_year": diploma.academic_year,
+        },
+        "biometric": {
+            "signature_hash": (
+                hash_file(student.biometric_signature_path)
+                if getattr(student, "biometric_signature_path", None)
+                and os.path.exists(student.biometric_signature_path)
+                else None
+            ),
+            "photo_hash": (
+                hash_file(student.photo_path)
+                if student.photo_path and os.path.exists(student.photo_path)
+                else None
+            ),
+        },
+        "physical_signature": {
+            "signature_hash": (
+                hash_file(student.physical_signature_path)
+                if getattr(student, "physical_signature_path", None)
+                and os.path.exists(student.physical_signature_path)
+                else (
+                    hash_file(student.signature_path)
+                    if getattr(student, "signature_path", None)
+                    and os.path.exists(student.signature_path)
+                    else None
+                )
+            ),
+        },
+        "verify_url": f"{VERIFY_BASE_URL}/verify/{diploma.serial_number}",
+        "issued_at": datetime.utcnow().isoformat() + "Z",
+    }
