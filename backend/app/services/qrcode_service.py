@@ -51,7 +51,12 @@ VERIFY_BASE_URL = os.getenv("VERIFY_BASE_URL", "http://127.0.0.1:8000").strip().
 
 def encrypt_data(data: dict) -> str:
     """Encrypt a dict to a base64 Fernet token string."""
-    json_bytes = json.dumps(data, ensure_ascii=False, default=str).encode("utf-8")
+    json_bytes = json.dumps(
+        data,
+        ensure_ascii=False,
+        separators=(",", ":"),
+        default=str,
+    ).encode("utf-8")
     encrypted = _fernet.encrypt(json_bytes)
     return encrypted.decode("utf-8")
 
@@ -71,6 +76,18 @@ def hash_file(path: str) -> str:
     return h.hexdigest()
 
 
+def _build_qr_image(text: str, error_correction):
+    qr = qrcode.QRCode(
+        version=None,
+        error_correction=error_correction,
+        box_size=10,
+        border=4,
+    )
+    qr.add_data(text)
+    qr.make(fit=True)
+    return qr.make_image(fill_color="#0A1F3F", back_color="white").convert("RGB")
+
+
 def generate_qrcode(
     data: dict,
     output_path: str,
@@ -80,26 +97,44 @@ def generate_qrcode(
     """
     Generate a plain QR code PNG that encodes a verification URL.
     The QR code is simple — NO logo, NO photo embedded.
-    Returns the output file path.
+    Automatically falls back to lower error correction or a compact token
+    if the payload exceeds QR Version 40 capacity.
     """
-    # Build the verification URL from serial number
     serial = data.get("serial", "unknown")
-    verify_url = f"{VERIFY_BASE_URL}/verify/{serial}"
+    base_url = f"{VERIFY_BASE_URL}/verify/{serial}"
+
+    candidates = []
     if token:
-        verify_url = f"{verify_url}?t={quote(token, safe='')}"
+        candidates.append((f"{base_url}?t={quote(token, safe='')}", qrcode.constants.ERROR_CORRECT_M))
+        candidates.append((f"{base_url}?t={quote(token, safe='')}", qrcode.constants.ERROR_CORRECT_L))
+        # Compact token fallback (keep essential verification fields: serial, matricule, sexe, student, diploma)
+        compact_data = {
+            "v": data.get("v", "1.1"),
+            "serial": serial,
+            "matricule": data.get("matricule"),
+            "sexe": data.get("sexe"),
+            "student": data.get("student"),
+            "diploma": {
+                k: v for k, v in (data.get("diploma") or {}).items()
+                if k != "full_title" and v is not None
+            },
+        }
+        compact_token = encrypt_data(compact_data)
+        candidates.append((f"{base_url}?t={quote(compact_token, safe='')}", qrcode.constants.ERROR_CORRECT_L))
+    candidates.append((base_url, qrcode.constants.ERROR_CORRECT_M))
 
-    # Build QR
-    qr = qrcode.QRCode(
-        version=None,
-        error_correction=qrcode.constants.ERROR_CORRECT_M,
-        box_size=10,
-        border=4,
-    )
-    qr.add_data(verify_url)
-    qr.make(fit=True)
+    img = None
+    last_exc = None
+    for url_text, ec in candidates:
+        try:
+            img = _build_qr_image(url_text, ec)
+            break
+        except (ValueError, qrcode.exceptions.DataOverflowError) as exc:
+            last_exc = exc
+            continue
 
-    # Generate QR code as PNG — plain black and white, NO logo
-    img = qr.make_image(fill_color="#0A1F3F", back_color="white").convert("RGB")
+    if img is None:
+        raise last_exc or ValueError("Impossible de générer le QR code.")
 
     # Write PNG to output_path
     parent_dir = os.path.dirname(output_path)
