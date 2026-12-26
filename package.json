@@ -1,20 +1,10 @@
 {
-  "name": "projet-dg",
+  "name": "ist-diplomes-web",
   "version": "1.0.0",
   "private": true,
-  "workspaces": [
-    "desktop"
-  ],
   "scripts": {
-    "desktop:install": "npm install --prefix desktop",
-    "desktop:dev": "npm run dev --prefix desktop",
-    "build": "npm run build --prefix desktop",
     "web:install": "npm install --prefix web",
     "web:dev": "npm run dev --prefix web",
-    "web:build": "npm run build --prefix web",
-    "mobile:install": "npm install --prefix mobile",
-    "mobile:export": "npm run export --prefix mobile",
-    "mobile:build:apk": "npm run build:apk --prefix mobile"
+    "web:build": "npm run build --prefix web"
   }
 }
-

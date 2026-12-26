@@ -14,6 +14,7 @@ web/dist/
 *.exe
 *.zip
 *.cer
+icon.ico
 
 # Données locales, secrets et documents personnels
 .env
@@ -22,10 +23,27 @@ web/dist/
 backend/.fernet_key
 backend/ist_diplomes.db
 backend/media/
+backend/app/main_flask.py
+backend/wipe_db.py
 deploy/data/
-desktop/desktop_config.json
 DIPLÔMES 2025/
-latest_diploma_preview.png
+test diplome/
+
+# Application Desktop Windows & Mobile (hors déploiement web)
+desktop/
+mobile/
+launcher.py
+build.spec
+DEMARRER.bat
+DEMARRER_SILENCIEUX.vbs
+Commande de Lancement pc.txt
+cleanup_dead.py
+cahier_des_charges_diplome_IST.md
+/IST_logo.jpg
+/Logo_Gabon.png
+/cadre vide.jpg
+/logo ist.jpg
+/latest_diploma_preview.png
 
 # IDE / Système
 .vscode/
