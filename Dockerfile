@@ -37,7 +37,7 @@ ENV DATABASE_URL=sqlite:////data/ist_diplomes.db \
     MEDIA_DIR=/data/media \
     WEB_DIST_DIR=/app/web/dist \
     VERIFY_BASE_URL=https://ist-ga.com \
-    ALLOWED_ORIGINS=https://ist-ga.com,https://www.ist-ga.com \
+    ALLOWED_ORIGINS=https://ist-ga.com,https://www.ist-ga.com,https://api.ist-ga.com \
     PUBLIC_DOCS=false
 
 WORKDIR /app/backend

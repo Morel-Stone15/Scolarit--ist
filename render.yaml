@@ -28,7 +28,7 @@ services:
       - key: VERIFY_BASE_URL
         value: https://ist-ga.com
       - key: ALLOWED_ORIGINS
-        value: https://ist-ga.com,https://www.ist-ga.com
+        value: https://ist-ga.com,https://www.ist-ga.com,https://api.ist-ga.com
       - key: PUBLIC_DOCS
         value: "false"
       - key: SECRET_KEY
