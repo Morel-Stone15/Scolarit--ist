@@ -542,9 +542,12 @@ def generate_diploma_pdf(
 
     # ── Build with low-level canvas for full control ──────────────────────────
     c = canvas.Canvas(output_path, pagesize=landscape(A4))
-    c.setTitle(_clean_pdf_text(f"Diplôme - {student.last_name} {student.first_name}"))
+    _s_last = (getattr(student, "last_name", None) or "").strip()
+    _s_first = (getattr(student, "first_name", None) or "").strip()
+    _spec_label = getattr(speciality, "name", None) or "—"
+    c.setTitle(_clean_pdf_text(f"Diplôme - {_s_last} {_s_first}"))
     c.setAuthor("IST - Institut Supérieur des Technologies")
-    c.setSubject(_clean_pdf_text(f"{diploma_title} en {speciality.name}"))
+    c.setSubject(_clean_pdf_text(f"{diploma_title} en {_spec_label}"))
 
     # ══════════════════════════════════════════════════════════════════════════
     #  LAYER 1: BACKGROUND
@@ -676,7 +679,7 @@ def generate_diploma_pdf(
 
     y_attestation = y_validation - 0.72 * cm
     c.setFillColor(colors.black)
-    full_name = _clean_pdf_text(f"{student.last_name.upper()} {student.first_name}")
+    full_name = _clean_pdf_text(f"{(getattr(student, 'last_name', None) or '').upper()} {getattr(student, 'first_name', None) or ''}")
     birth_str = format_date_fr(student.birth_date)
     civil_title = _civil_title(getattr(student, "gender", None))
     born_label = _born_label(getattr(student, "gender", None))

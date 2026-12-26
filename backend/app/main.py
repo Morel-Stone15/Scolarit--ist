@@ -607,6 +607,11 @@ def _generate_diploma_artifacts(diploma: Diploma, db: Session) -> tuple[str, str
     student = diploma.student
     spec = diploma.speciality
     template = diploma.template
+    if not student or not template:
+        raise HTTPException(
+            400,
+            f"Données incomplètes pour le diplôme {diploma.serial_number} (étudiant ou modèle manquant).",
+        )
 
     qr_payload = build_qrcode_payload(student, diploma, spec, template)
     encrypted = encrypt_data(qr_payload)
@@ -1663,6 +1668,7 @@ def bulk_download_diplomas(
         raise HTTPException(404, "Aucun diplôme trouvé pour la vague de promotion sélectionnée.")
 
     pdf_entries = []
+    generated_since_commit = 0
     for diploma in diplomas:
         if (
             body.force_regenerate
@@ -1670,7 +1676,20 @@ def bulk_download_diplomas(
             or not os.path.exists(diploma.pdf_path)
             or not _qr_uses_current_domain(diploma)
         ):
-            _generate_diploma_artifacts(diploma, db)
+            try:
+                _generate_diploma_artifacts(diploma, db)
+                generated_since_commit += 1
+                if generated_since_commit >= 25:
+                    db.commit()
+                    generated_since_commit = 0
+            except HTTPException:
+                raise
+            except Exception as exc:
+                db.rollback()
+                raise HTTPException(
+                    500,
+                    f"Erreur lors de la génération du PDF {diploma.serial_number} : {exc}",
+                )
         pdf_entries.append(diploma)
     db.commit()
 
@@ -1987,7 +2006,8 @@ def download_pdf(
     if not diploma:
         raise HTTPException(404, "Diplôme introuvable")
     if not diploma.pdf_path or not Path(diploma.pdf_path).exists():
-        raise HTTPException(404, "PDF non encore généré — lancez /generate-pdf d'abord")
+        _generate_diploma_artifacts(diploma, db)
+        db.commit()
     return FileResponse(
         diploma.pdf_path,
         media_type="application/pdf",
