@@ -5,93 +5,12 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta
       name="description"
-      content="Vérification officielle de l'authenticité des diplômes IST."
+      content="IST Diplômes — Logiciel de gestion, génération et vérification officielle des diplômes universitaires."
     />
-    <title>IST - Vérification d'authenticité</title>
+    <title>IST Diplômes — Logiciel de Gestion &amp; Vérification</title>
   </head>
   <body>
-    <main class="page-shell">
-      <section class="hero">
-        <div class="brand-mark">IST</div>
-        <p class="eyebrow">Institut Supérieur des Technologies</p>
-        <h1>Vérifier un diplôme</h1>
-        <p class="hero-copy">
-          Scannez le QR code inscrit sur le diplôme ou saisissez son numéro de
-          série pour vérifier son authenticité dans la base IST.
-        </p>
-      </section>
-
-      <section class="card verifier-card">
-        <div class="tabs" role="tablist">
-          <button class="tab active" data-mode="manual" type="button">
-            Saisir le numéro
-          </button>
-          <button class="tab" data-mode="scan" type="button">
-            Scanner le QR code
-          </button>
-        </div>
-
-        <form id="verification-form">
-          <label for="serial-input">Numéro de série</label>
-          <div class="input-row">
-            <input
-              id="serial-input"
-              name="serial"
-              autocomplete="off"
-              placeholder="Exemple : DIP-IST-2026-00001"
-            />
-          </div>
-          <label for="matricule-input">Matricule étudiant</label>
-          <div class="input-row">
-            <input
-              id="matricule-input"
-              name="matricule"
-              autocomplete="off"
-              placeholder="Exemple : 001/2010"
-            />
-            <button type="submit">Vérifier</button>
-          </div>
-        </form>
-
-        <div id="scanner-panel" hidden>
-          <div id="qr-reader"></div>
-          <p class="scanner-help">
-            Autorisez l'accès à la caméra puis placez le QR code dans le cadre.
-          </p>
-        </div>
-
-        <div id="result" aria-live="polite"></div>
-      </section>
-
-      <section class="card mobile-card">
-        <div>
-          <p class="eyebrow">Espace Étudiant</p>
-          <h2>Ouvrir mon QR code par matricule</h2>
-          <p>
-            Vous êtes étudiant ? Consultez directement votre QR code officiel et
-            les informations inscrites à l'intérieur avec votre matricule.
-          </p>
-        </div>
-        <a class="download-button" href="/etudiant">
-          Accéder au Portail Étudiant
-        </a>
-      </section>
-
-      <section class="card mobile-card">
-        <div>
-          <p class="eyebrow">Application Android</p>
-          <h2>Vérifier depuis votre téléphone</h2>
-          <p>
-            Installez l'application mobile IST pour vérifier les diplômes avec
-            la caméra, en utilisant la même base de données que ce site.
-          </p>
-        </div>
-        <a id="apk-download" class="download-button" href="/downloads/ist-verifier.apk">
-          Télécharger l'APK Android
-        </a>
-      </section>
-    </main>
-
+    <div id="app"></div>
     <script type="module" src="/src/main.js"></script>
   </body>
 </html>

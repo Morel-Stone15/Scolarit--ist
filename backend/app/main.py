@@ -7,11 +7,13 @@ import json
 import io
 import base64
 import sqlite3
+import tempfile
 import unicodedata
 import uuid
 import shutil
 import zipfile
 import html
+from collections import Counter
 from datetime import datetime, date
 from pathlib import Path
 from typing import Optional, List
@@ -47,6 +49,7 @@ from app.services.qrcode_service import (
 )
 from app.services.pdf_service import generate_diploma_pdf
 from app.services.verification_pdf_service import generate_verification_pdf
+from app.services.document_import import parse_documents
 
 # ── App init ──────────────────────────────────────────────────────────────────
 # ── Configuration production (domaine ist-ga.com) ──────────────────────────────────────────
@@ -1373,6 +1376,60 @@ def diploma_history(
             ),
         })
     return history
+
+
+@app.post("/api/v1/diplomas/parse-file", tags=["Diplômes"])
+async def parse_diploma_file(
+    file: UploadFile = File(...),
+    current_user: User = Depends(_require_role(
+        UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.SCOLARITE
+    )),
+):
+    """
+    Extrait automatiquement les enregistrements d'un fichier JSON, ZIP/GZ (JSON),
+    PDF (PV de jury IST ou fiche), Word (.docx) ou Excel (.xls/.xlsx).
+    """
+    filename = file.filename or "document"
+    lower_name = filename.lower()
+    allowed_suffixes = (".json", ".zip", ".gz", ".pdf", ".docx", ".xls", ".xlsx")
+    suffix = next((ext for ext in allowed_suffixes if lower_name.endswith(ext)), "")
+    if not suffix:
+        raise HTTPException(
+            status_code=400,
+            detail="Format non pris en charge. Utilisez JSON (.json, .zip, .gz), PDF, Word (.docx) ou Excel (.xlsx).",
+        )
+
+    max_bytes = 25 * 1024 * 1024
+    content = await file.read()
+    if not content:
+        raise HTTPException(status_code=400, detail="Le fichier envoyé est vide.")
+    if len(content) > max_bytes:
+        raise HTTPException(status_code=400, detail="Le fichier dépasse la taille maximale autorisée (25 Mo).")
+
+    tmp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
+            tmp.write(content)
+            tmp_path = tmp.name
+        records = parse_documents(tmp_path)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Impossible d'analyser le fichier : {exc}")
+    finally:
+        if tmp_path and os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+
+    by_type = dict(Counter(r.get("diploma_type") or "INCONNU" for r in records))
+    return {
+        "filename": filename,
+        "count": len(records),
+        "by_type": by_type,
+        "records": records,
+    }
 
 
 @app.post(
