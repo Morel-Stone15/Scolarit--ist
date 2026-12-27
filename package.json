@@ -3,6 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "scripts": {
+    "build": "npm run web:build",
     "web:install": "npm install --prefix web",
     "web:dev": "npm run dev --prefix web",
     "web:build": "npm run build --prefix web"
