@@ -770,11 +770,19 @@ def _matricule_matches(supplied: Optional[str], expected: Optional[str]) -> bool
     exp_clean = _clean_matricule(expected)
     if not sup_clean or not exp_clean:
         return False
-    if sup_clean == exp_clean:
-        return True
+    candidates = [exp_clean]
+    if re.search(r"-\d+$", exp_clean):
+        exp_base = re.sub(r"-\d+$", "", exp_clean)
+        if exp_base:
+            candidates.append(exp_base)
     sup_relaxed = _matricule_relaxed_key(sup_clean)
-    exp_relaxed = _matricule_relaxed_key(exp_clean)
-    return bool(sup_relaxed and exp_relaxed and sup_relaxed == exp_relaxed)
+    for cand in candidates:
+        if sup_clean == cand:
+            return True
+        cand_relaxed = _matricule_relaxed_key(cand)
+        if sup_relaxed and cand_relaxed and sup_relaxed == cand_relaxed:
+            return True
+    return False
 
 
 # ══════════════════════════════════════════════════════════════════════════════
