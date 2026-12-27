@@ -1,0 +1,10 @@
+ist_diplomes.db
+media/
+.fernet_key
+__pycache__/
+**/__pycache__/
+*.pyc
+wipe_db.py
+app/main_flask.py
+.env
+.env.*

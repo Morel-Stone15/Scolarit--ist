@@ -48,5 +48,6 @@ cahier_des_charges_diplome_IST.md
 
 # IDE / Système
 .vscode/
+.vercel/
 .DS_Store
 Thumbs.db

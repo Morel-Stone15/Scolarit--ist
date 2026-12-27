@@ -3,23 +3,23 @@
   "rewrites": [
     {
       "source": "/api/:path*",
-      "destination": "https://api.ist-ga.com/api/:path*"
+      "destination": "https://ist-ga-api.onrender.com/api/:path*"
     },
     {
       "source": "/verify/:path*",
-      "destination": "https://api.ist-ga.com/verify/:path*"
+      "destination": "https://ist-ga-api.onrender.com/verify/:path*"
     },
     {
       "source": "/etudiant",
-      "destination": "https://api.ist-ga.com/etudiant"
+      "destination": "https://ist-ga-api.onrender.com/etudiant"
     },
     {
       "source": "/verification-etudiant",
-      "destination": "https://api.ist-ga.com/verification-etudiant"
+      "destination": "https://ist-ga-api.onrender.com/verification-etudiant"
     },
     {
       "source": "/media/:path*",
-      "destination": "https://api.ist-ga.com/media/:path*"
+      "destination": "https://ist-ga-api.onrender.com/media/:path*"
     }
   ]
 }
