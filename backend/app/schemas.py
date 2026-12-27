@@ -49,6 +49,14 @@ class UserProfileUpdate(BaseModel):
     new_password: Optional[str] = None
 
 
+class UserUpdate(BaseModel):
+    first_name: Optional[str] = None
+    last_name: Optional[str] = None
+    role: Optional[UserRole] = None
+    is_active: Optional[bool] = None
+    password: Optional[str] = None
+
+
 
 # ─── Speciality ──────────────────────────────────────────────────────────────
 

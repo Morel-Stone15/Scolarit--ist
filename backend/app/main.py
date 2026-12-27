@@ -24,7 +24,7 @@ from fastapi import (
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
-from sqlalchemy import inspect, text, extract
+from sqlalchemy import inspect, text, extract, func
 from sqlalchemy.orm import Session
 import sys
 
@@ -73,6 +73,7 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=ALLOWED_ORIGINS,
+    allow_origin_regex=r"^https://.*\.vercel\.app$",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -82,7 +83,9 @@ app.add_middleware(
 # When frozen (PyInstaller), launcher.py sets MEDIA_DIR to a writable location
 # (e.g., %APPDATA%/IST_Diplomes/media). In development, fall back to the
 # standard path relative to this file.
-BASE_DIR   = Path(__file__).parent.parent
+# En mode EXE (PyInstaller), __file__ pointe dans l'archive interne : on utilise
+# BACKEND_DIR fourni par launcher.py pour retrouver les assets (logo, drapeau).
+BASE_DIR   = Path(os.environ.get("BACKEND_DIR") or Path(__file__).resolve().parent.parent)
 _env_media = os.environ.get("MEDIA_DIR")
 MEDIA_DIR  = Path(_env_media) if _env_media else (BASE_DIR / "media")
 ASSETS_DIR = BASE_DIR / "assets"
@@ -735,7 +738,8 @@ def _normalize_gender_value(raw_gender: Optional[str]) -> Optional[str]:
 
 @app.post("/api/v1/auth/login", response_model=schemas.TokenResponse, tags=["Auth"])
 def login(body: schemas.LoginRequest, db: Session = Depends(get_db)):
-    user = db.query(User).filter(User.email == body.email, User.is_active == True).first()
+    email = body.email.strip().lower()
+    user = db.query(User).filter(func.lower(User.email) == email, User.is_active == True).first()
     if not user or not verify_password(body.password, user.password_hash):
         raise HTTPException(status_code=401, detail="Identifiants incorrects")
     user.last_login = datetime.utcnow()
@@ -802,17 +806,60 @@ def create_user(
     current_user: User = Depends(_require_role(UserRole.SUPER_ADMIN)),
     db: Session = Depends(get_db),
 ):
-    if db.query(User).filter(User.email == body.email).first():
+    email = body.email.strip().lower()
+    if not email:
+        raise HTTPException(400, "L'adresse email est obligatoire")
+    if not body.password or len(body.password.strip()) < 6:
+        raise HTTPException(400, "Le mot de passe doit contenir au moins 6 caractères")
+    if not body.first_name.strip() or not body.last_name.strip():
+        raise HTTPException(400, "Le nom et le prénom sont obligatoires")
+    if db.query(User).filter(func.lower(User.email) == email).first():
         raise HTTPException(400, "Email déjà utilisé")
     user = User(
         id=str(uuid.uuid4()),
-        email=body.email,
+        email=email,
         password_hash=hash_password(body.password),
-        first_name=body.first_name,
-        last_name=body.last_name,
+        first_name=body.first_name.strip(),
+        last_name=body.last_name.strip(),
         role=body.role,
     )
     db.add(user)
+    db.commit()
+    db.refresh(user)
+    return user
+
+
+@app.put("/api/v1/users/{user_id}", response_model=schemas.UserOut, tags=["Users"])
+def update_user(
+    user_id: str,
+    body: schemas.UserUpdate,
+    current_user: User = Depends(_require_role(UserRole.SUPER_ADMIN, UserRole.ADMIN)),
+    db: Session = Depends(get_db),
+):
+    user = db.query(User).filter(User.id == user_id).first()
+    if not user:
+        raise HTTPException(404, "Utilisateur introuvable")
+
+    if current_user.role != UserRole.SUPER_ADMIN:
+        if user.role == UserRole.SUPER_ADMIN or body.role == UserRole.SUPER_ADMIN:
+            raise HTTPException(403, "Seul un Super Administrateur peut modifier ou attribuer le rôle SUPER_ADMIN")
+
+    if user.id == current_user.id and body.is_active is False:
+        raise HTTPException(400, "Vous ne pouvez pas désactiver votre propre compte.")
+
+    if body.first_name is not None and body.first_name.strip():
+        user.first_name = body.first_name.strip()
+    if body.last_name is not None and body.last_name.strip():
+        user.last_name = body.last_name.strip()
+    if body.role is not None:
+        user.role = body.role
+    if body.is_active is not None:
+        user.is_active = body.is_active
+    if body.password is not None and body.password.strip():
+        if len(body.password.strip()) < 6:
+            raise HTTPException(400, "Le mot de passe doit contenir au moins 6 caractères")
+        user.password_hash = hash_password(body.password.strip())
+
     db.commit()
     db.refresh(user)
     return user
