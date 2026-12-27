@@ -388,6 +388,7 @@ class BackupRequest(BaseModel):
 
 
 class DiplomaImportItem(BaseModel):
+    serial_number: Optional[str] = None
     last_name: str
     first_name: str
     gender: Optional[str] = None

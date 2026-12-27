@@ -747,6 +747,36 @@ def _normalize_gender_value(raw_gender: Optional[str]) -> Optional[str]:
     return raw or None
 
 
+def _clean_matricule(value: Optional[str]) -> str:
+    s = unicodedata.normalize("NFKC", str(value or "")).strip().upper()
+    s = re.sub(r"\s*([/\-])\s*", r"\1", s)
+    s = re.sub(r"\s+", " ", s)
+    return s
+
+
+def _matricule_relaxed_key(value: Optional[str]) -> str:
+    cleaned = _clean_matricule(value)
+    if not cleaned:
+        return ""
+    slash_norm = cleaned.replace("-", "/")
+    m = re.match(r"^0*(\d+)/(\d{2,4})$", slash_norm)
+    if m:
+        return f"{int(m.group(1))}/{m.group(2)}"
+    return cleaned
+
+
+def _matricule_matches(supplied: Optional[str], expected: Optional[str]) -> bool:
+    sup_clean = _clean_matricule(supplied)
+    exp_clean = _clean_matricule(expected)
+    if not sup_clean or not exp_clean:
+        return False
+    if sup_clean == exp_clean:
+        return True
+    sup_relaxed = _matricule_relaxed_key(sup_clean)
+    exp_relaxed = _matricule_relaxed_key(exp_clean)
+    return bool(sup_relaxed and exp_relaxed and sup_relaxed == exp_relaxed)
+
+
 # ══════════════════════════════════════════════════════════════════════════════
 #  AUTH ROUTES
 # ══════════════════════════════════════════════════════════════════════════════
@@ -1608,8 +1638,15 @@ def import_diploma_records(
                 db.flush()
                 created_students_count += 1
 
-            # 5. Create diploma with matched template
-            serial = _gen_diploma_serial(db)
+            # 5. Create diploma with matched template (preserving exact serial_number when provided)
+            requested_serial = (item.serial_number or "").strip().upper()
+            if (
+                requested_serial
+                and db.query(Diploma.id).filter(Diploma.serial_number == requested_serial).first() is None
+            ):
+                serial = requested_serial
+            else:
+                serial = _gen_diploma_serial(db)
             option_name = (item.option or item.speciality or filiere or spec.name).strip()
             obt_date = item.obtention_date or default_obt_date
             acad_year = (item.academic_year or default_acad_year).strip().replace(" ", "")[:9]
@@ -2218,6 +2255,28 @@ def delete_diploma(
 #  QR CODE VERIFICATION (public) — PDF de vérification au scan du QR
 # ══════════════════════════════════════════════════════════════════════════════
 
+def _render_verify_gate_html(
+    serial_number: str,
+    t: str = "",
+    error_message: Optional[str] = None,
+    prefill_matricule: str = "",
+    status_code: int = 200,
+) -> HTMLResponse:
+    safe_serial = html.escape(serial_number)
+    safe_t = html.escape(t or "")
+    safe_mat = html.escape(prefill_matricule or "")
+    err_block = (
+        f'<div class="err">{html.escape(error_message)}</div>'
+        if error_message
+        else ""
+    )
+    gate_html = f"""<!doctype html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Vérification IST</title>
+<style>body{{font-family:Arial,sans-serif;background:#f4f6f8;margin:0;padding:16px}}.gate{{max-width:420px;margin:10vh auto;background:white;padding:28px;border-radius:10px;box-shadow:0 4px 18px #ccd}}.err{{background:#fdecea;color:#b83227;border:1px solid #f5c6c2;padding:10px 12px;border-radius:6px;margin-bottom:14px;font-size:14px}}label{{display:block;margin-bottom:6px;font-weight:bold}}input{{width:100%;box-sizing:border-box;padding:10px;margin-bottom:14px;border:1px solid #c6d0dc;border-radius:6px;font-size:15px}}button{{background:#123;color:white;border:0;padding:11px 18px;border-radius:6px;font-size:15px;cursor:pointer;width:100%}}.hint{{color:#5c6f86;font-size:13px;margin-top:0}}</style></head>
+<body><form class="gate" method="get" action="/verify/{safe_serial}"><h2>Accès sécurisé au certificat</h2><p class="hint">Diplôme N° <strong>{safe_serial}</strong> — saisissez le matricule de l’étudiant.</p>{err_block}<input type="hidden" name="t" value="{safe_t}"><label for="matricule">Matricule</label><input id="matricule" name="matricule" value="{safe_mat}" placeholder="Ex : 001/2010" autocomplete="off" autofocus required><button type="submit">Consulter</button></form></body></html>"""
+    return HTMLResponse(gate_html, status_code=status_code)
+
+
 @app.get("/verify/{serial_number}", tags=["Verification"])
 def verify_diploma_pdf(
     serial_number: str,
@@ -2226,29 +2285,38 @@ def verify_diploma_pdf(
     db: Session = Depends(get_db),
 ):
     """Verification QR code — le matricule déverrouille le certificat."""
-    if not matricule:
-        safe_serial = html.escape(serial_number)
-        gate_html = f"""<!doctype html>
-<html lang="fr"><head><meta charset="utf-8"><title>Vérification IST</title>
-<style>body{{font-family:Arial,sans-serif;background:#f4f6f8}}.gate{{max-width:420px;margin:12vh auto;background:white;padding:28px;border-radius:10px;box-shadow:0 4px 18px #ccd}}label{{display:block;margin-bottom:8px}}input{{width:100%;box-sizing:border-box;padding:10px;margin-bottom:14px}}button{{background:#123;color:white;border:0;padding:11px 18px;border-radius:5px}}</style></head>
-<body><form class="gate" method="get" action="/verify/{safe_serial}"><h2>Accès sécurisé au certificat</h2><p>Saisissez le matricule de l’étudiant.</p><input type="hidden" name="t" value="{html.escape(t or '')}"><label for="matricule">Matricule</label><input id="matricule" name="matricule" autocomplete="off" required><button type="submit">Consulter</button></form></body></html>"""
-        return HTMLResponse(gate_html)
+    if not matricule or not matricule.strip():
+        return _render_verify_gate_html(serial_number, t=t or "")
 
-    diploma  = db.query(Diploma).filter(Diploma.serial_number == serial_number).first()
+    diploma = db.query(Diploma).filter(Diploma.serial_number == serial_number).first()
     if not diploma or not diploma.student:
-        raise HTTPException(404, "Diplôme introuvable")
-    if unicodedata.normalize("NFKC", matricule).strip().upper() != unicodedata.normalize("NFKC", diploma.student.matricule).strip().upper():
-        raise HTTPException(403, "Matricule incorrect")
+        return _render_verify_gate_html(
+            serial_number,
+            t=t or "",
+            error_message="Aucun diplôme enregistré sous ce numéro de série.",
+            prefill_matricule=matricule.strip(),
+            status_code=404,
+        )
+    if not _matricule_matches(matricule, diploma.student.matricule):
+        return _render_verify_gate_html(
+            serial_number,
+            t=t or "",
+            error_message="Matricule incorrect pour ce diplôme. Vérifiez le format (ex: 001/2010) et réessayez.",
+            prefill_matricule=matricule.strip(),
+            status_code=403,
+        )
 
     if t:
         try:
             payload = decrypt_data(t)
-            if payload.get("serial") != serial_number:
+            if isinstance(payload, dict) and payload.get("serial") and payload.get("serial") != serial_number:
                 raise HTTPException(403, "Jeton QR invalide")
-        except Exception as exc:
-            if isinstance(exc, HTTPException):
-                raise
-            raise HTTPException(403, "Jeton QR invalide")
+        except HTTPException:
+            raise
+        except Exception:
+            # Tolérer un jeton chiffré par une autre clé Fernet (ex: EXE local vs Render)
+            # puisque le couple (serial_number, matricule) a déjà été authentifié en base.
+            pass
 
     # Chemins des assets IST
     logo_candidates = [
@@ -2348,7 +2416,7 @@ def _ensure_qr_and_payload(diploma: Diploma, db: Session) -> tuple[str, dict]:
 
 
 def _lookup_student_qr_data(matricule: str, db: Session) -> dict:
-    cleaned = unicodedata.normalize("NFKC", (matricule or "").strip()).upper()
+    cleaned = _clean_matricule(matricule)
     if not cleaned:
         raise HTTPException(400, "Veuillez saisir votre matricule.")
 
@@ -2356,13 +2424,23 @@ def _lookup_student_qr_data(matricule: str, db: Session) -> dict:
     student = next(
         (
             s for s in all_students
-            if unicodedata.normalize("NFKC", (s.matricule or "").strip()).upper() == cleaned
+            if _clean_matricule(s.matricule) == cleaned
         ),
         None,
     )
     if not student:
+        relaxed_target = _matricule_relaxed_key(cleaned)
+        if relaxed_target:
+            relaxed_matches = [
+                s for s in all_students
+                if _matricule_relaxed_key(s.matricule) == relaxed_target
+            ]
+            if len(relaxed_matches) == 1:
+                student = relaxed_matches[0]
+    if not student:
         return {
             "found": False,
+            "valid": False,
             "message": f"Aucun étudiant trouvé avec le matricule « {matricule.strip()} ».",
             "diplomas": [],
         }
@@ -2376,6 +2454,7 @@ def _lookup_student_qr_data(matricule: str, db: Session) -> dict:
     if not diplomas:
         return {
             "found": True,
+            "valid": True,
             "student": {
                 "matricule": student.matricule,
                 "name": f"{student.last_name.upper()} {student.first_name}",
@@ -2439,6 +2518,7 @@ def _lookup_student_qr_data(matricule: str, db: Session) -> dict:
 
     return {
         "found": True,
+        "valid": True,
         "student": {
             "matricule": student.matricule,
             "name": f"{student.last_name.upper()} {student.first_name}",
@@ -2879,15 +2959,13 @@ def verify_diploma_json(
     if not diploma:
         return JSONResponse({"valid": False, "message": "Diplôme non trouvé dans la base de données"})
 
-    student  = diploma.student
-    supplied_matricule = unicodedata.normalize("NFKC", (matricule or "").strip()).upper()
-    student_matricule = unicodedata.normalize("NFKC", (student.matricule or "").strip()).upper()
-    if not supplied_matricule:
+    student = diploma.student
+    if not (matricule or "").strip():
         return JSONResponse(
             {"valid": False, "message": "Le matricule de l'étudiant est requis."},
             status_code=400,
         )
-    if supplied_matricule != student_matricule:
+    if not _matricule_matches(matricule, student.matricule):
         return JSONResponse(
             {"valid": False, "message": "Matricule incorrect."},
             status_code=403,

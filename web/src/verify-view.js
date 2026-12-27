@@ -168,6 +168,13 @@ export function renderVerifyView(container, { embedded = false } = {}) {
     }
   }
 
+  function switchMode(mode) {
+    tabs.forEach((item) => item.classList.toggle("active", item.dataset.mode === mode));
+    verifyForm.hidden = mode !== "manual";
+    scannerPanel.hidden = mode !== "scan";
+    portalForm.hidden = mode !== "portal";
+  }
+
   async function runPortalLookup(matricule) {
     const cleaned = matricule.trim();
     if (!cleaned) {
@@ -177,11 +184,11 @@ export function renderVerifyView(container, { embedded = false } = {}) {
     showLoading("Recherche des diplômes…");
     try {
       const resp = await fetch(
-        `${apiBase}/verify/by-matricule/${encodeURIComponent(cleaned)}`,
+        `${apiBase}/student-portal?matricule=${encodeURIComponent(cleaned)}`,
         { headers: { Accept: "application/json" } },
       );
       const data = await resp.json();
-      if (!resp.ok || !data.valid) {
+      if (!resp.ok || (!data.found && !data.valid)) {
         showError(data.message || data.detail || "Aucun diplôme trouvé pour ce matricule.");
         return;
       }
@@ -192,7 +199,7 @@ export function renderVerifyView(container, { embedded = false } = {}) {
       }
       resultEl.innerHTML = diplomas
         .map((d) => {
-          const qrSrc = d.qrcode_data_uri || (d.qrcode_url ? `${serverRoot}${d.qrcode_url}` : "");
+          const qrSrc = d.qrcode_data_url || d.qrcode_data_uri || (d.qrcode_url ? `${serverRoot}${d.qrcode_url}` : "");
           const pdfHref = d.verify_pdf_url ? `${serverRoot}${d.verify_pdf_url}` : "";
           return `
             <div class="verify-success-card portal-item">
@@ -244,10 +251,7 @@ export function renderVerifyView(container, { embedded = false } = {}) {
   tabs.forEach((tab) => {
     tab.addEventListener("click", async () => {
       const mode = tab.dataset.mode;
-      tabs.forEach((item) => item.classList.toggle("active", item === tab));
-      verifyForm.hidden = mode !== "manual";
-      scannerPanel.hidden = mode !== "scan";
-      portalForm.hidden = mode !== "portal";
+      switchMode(mode);
       resultEl.innerHTML = "";
 
       if (mode === "scan") {
@@ -259,7 +263,20 @@ export function renderVerifyView(container, { embedded = false } = {}) {
               { fps: 10, qrbox: { width: 240, height: 240 } },
               async (decodedText) => {
                 await stopVerifyScanner();
-                await runVerify(decodedText);
+                let serial = String(decodedText || "").trim();
+                try {
+                  serial = extractSerial(serial);
+                } catch {
+                  // fallback to raw text
+                }
+                switchMode("manual");
+                serialInput.value = serial;
+                if (matriculeInput.value.trim()) {
+                  await runVerify(serial);
+                } else {
+                  resultEl.innerHTML = `<div class="alert alert-info"><strong>QR code scanné : ${escapeHtml(serial)}</strong><br>Saisissez maintenant le matricule de l'étudiant ci-dessus puis cliquez sur « Vérifier l'authenticité ».</div>`;
+                  matriculeInput.focus();
+                }
               },
             );
             isScanning = true;
