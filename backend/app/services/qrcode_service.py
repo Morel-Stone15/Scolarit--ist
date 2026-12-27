@@ -19,13 +19,19 @@ def _enum_value(v) -> str:
 
 
 def _load_or_create_fernet_key() -> bytes:
-    """Load FERNET_KEY from env, or persist one in MEDIA_DIR so tokens survive restarts."""
+    """Load FERNET_KEY from env, or persist one in MEDIA_DIR (or /tmp on Vercel)."""
     env_key = os.getenv("FERNET_KEY")
     if env_key:
         return env_key.encode() if isinstance(env_key, str) else env_key
 
+    import tempfile
     from pathlib import Path
-    base_dir = Path(os.environ.get("MEDIA_DIR") or (Path(__file__).resolve().parent.parent.parent))
+    if os.environ.get("MEDIA_DIR"):
+        base_dir = Path(os.environ["MEDIA_DIR"])
+    elif os.environ.get("VERCEL"):
+        base_dir = Path(tempfile.gettempdir()) / "ist_media"
+    else:
+        base_dir = Path(__file__).resolve().parent.parent.parent
     key_file = base_dir / ".fernet_key"
     try:
         if key_file.exists():
@@ -46,7 +52,8 @@ _fernet = Fernet(_FERNET_KEY)
 
 # ── Server base URL for verification (configurable) ─────────────────────────
 # En production : https://ist-ga.com (variable d'environnement VERIFY_BASE_URL).
-VERIFY_BASE_URL = os.getenv("VERIFY_BASE_URL", "http://127.0.0.1:8000").strip().rstrip("/")
+_default_verify_url = "https://ist-ga.com" if os.getenv("VERCEL") else "http://127.0.0.1:8000"
+VERIFY_BASE_URL = os.getenv("VERIFY_BASE_URL", _default_verify_url).strip().rstrip("/")
 
 
 def encrypt_data(data: dict) -> str:

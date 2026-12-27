@@ -2,27 +2,40 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker, DeclarativeBase
 from sqlalchemy.pool import StaticPool
 import os
+import tempfile
 from pathlib import Path
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 DEFAULT_DB_PATH = BACKEND_DIR / "ist_diplomes.db"
-DATABASE_URL = os.getenv("DATABASE_URL", f"sqlite:///{DEFAULT_DB_PATH.as_posix()}")
-# Compatibilité hébergeurs (Render, Railway…) : "postgres://" -> pilote psycopg 3
+_env_db = (os.getenv("DATABASE_URL") or os.getenv("POSTGRES_URL") or "").strip()
+if _env_db:
+    DATABASE_URL = _env_db
+elif os.getenv("VERCEL"):
+    DATABASE_URL = f"sqlite:///{(Path(tempfile.gettempdir()) / 'ist_diplomes.db').as_posix()}"
+else:
+    DATABASE_URL = f"sqlite:///{DEFAULT_DB_PATH.as_posix()}"
+
+# Compatibilité hébergeurs (Render, Railway, Neon…) : "postgres://" -> pilote psycopg 3
 if DATABASE_URL.startswith("postgres://"):
     DATABASE_URL = "postgresql+psycopg://" + DATABASE_URL[len("postgres://"):]
 elif DATABASE_URL.startswith("postgresql://"):
     DATABASE_URL = "postgresql+psycopg://" + DATABASE_URL[len("postgresql://"):]
 
 if DATABASE_URL.startswith("sqlite:///"):
-    _sqlite_file = Path(DATABASE_URL.removeprefix("sqlite:///"))
+    _raw_sqlite = DATABASE_URL.removeprefix("sqlite:///")
+    if os.name == "nt" and _raw_sqlite.startswith("/"):
+        _raw_sqlite = _raw_sqlite[1:]
+    _sqlite_file = Path(_raw_sqlite)
     if _sqlite_file.parent and not _sqlite_file.parent.exists():
         _sqlite_file.parent.mkdir(parents=True, exist_ok=True)
 
-engine = create_engine(
-    DATABASE_URL,
-    connect_args={"check_same_thread": False} if "sqlite" in DATABASE_URL else {},
-    poolclass=StaticPool if "sqlite" in DATABASE_URL else None,
+_is_sqlite = "sqlite" in DATABASE_URL
+_engine_kwargs = (
+    {"connect_args": {"check_same_thread": False}, "poolclass": StaticPool}
+    if _is_sqlite
+    else {"pool_pre_ping": True, "pool_recycle": 300}
 )
+engine = create_engine(DATABASE_URL, **_engine_kwargs)
 
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 

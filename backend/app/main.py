@@ -90,7 +90,12 @@ app.add_middleware(
 # BACKEND_DIR fourni par launcher.py pour retrouver les assets (logo, drapeau).
 BASE_DIR   = Path(os.environ.get("BACKEND_DIR") or Path(__file__).resolve().parent.parent)
 _env_media = os.environ.get("MEDIA_DIR")
-MEDIA_DIR  = Path(_env_media) if _env_media else (BASE_DIR / "media")
+if _env_media:
+    MEDIA_DIR = Path(_env_media)
+elif os.environ.get("VERCEL"):
+    MEDIA_DIR = Path(tempfile.gettempdir()) / "ist_media"
+else:
+    MEDIA_DIR = BASE_DIR / "media"
 ASSETS_DIR = BASE_DIR / "assets"
 for d in [MEDIA_DIR / "photos", MEDIA_DIR / "signatures",
           MEDIA_DIR / "qrcodes", MEDIA_DIR / "pdfs"]:
@@ -100,12 +105,31 @@ app.mount("/media", StaticFiles(directory=str(MEDIA_DIR)), name="media")
 
 
 # ── DB init ────────────────────────────────────────────────────────────────────
-@app.on_event("startup")
-async def startup():
+_DB_INITIALIZED = False
+
+
+def _init_db_once():
+    """Initialise les tables, colonnes et données par défaut (idempotent, sûr en serverless)."""
+    global _DB_INITIALIZED
+    if _DB_INITIALIZED:
+        return
     Base.metadata.create_all(bind=engine)
     _ensure_signature_columns()
     _ensure_diploma_columns()
     _seed_initial_data()
+    _DB_INITIALIZED = True
+
+
+@app.middleware("http")
+async def _ensure_db_middleware(request: Request, call_next):
+    if not _DB_INITIALIZED and request.url.path != "/api/v1/health":
+        _init_db_once()
+    return await call_next(request)
+
+
+@app.on_event("startup")
+async def startup():
+    _init_db_once()
 
 
 def _ensure_signature_columns():
@@ -142,7 +166,7 @@ def _ensure_diploma_columns():
             ))
         if "filiere" not in columns:
             connection.execute(text(
-                "ALTER TABLE diplomas ADD COLUMN filiere VARCHAR(50)"
+                "ALTER TABLE diplomas ADD COLUMN filiere VARCHAR(200)"
             ))
         connection.execute(text(
             "UPDATE diplomas SET filiere = CASE "
@@ -176,67 +200,55 @@ def _database_backup_bytes() -> bytes:
 
 
 def _json_backup_bytes() -> bytes:
-    database_path = _sqlite_database_path()
-    connection = sqlite3.connect(str(database_path))
-    connection.row_factory = sqlite3.Row
-    try:
-        tables = [
-            row["name"]
-            for row in connection.execute(
-                "SELECT name FROM sqlite_master "
-                "WHERE type='table' AND name NOT LIKE 'sqlite_%' "
-                "ORDER BY name"
-            )
-        ]
-        export = {"exported_at": datetime.utcnow().isoformat(), "tables": {}}
+    """Exporte toutes les tables via SQLAlchemy (compatible SQLite et PostgreSQL/Neon)."""
+    inspector = inspect(engine)
+    tables = sorted(
+        name for name in inspector.get_table_names()
+        if not name.startswith("sqlite_")
+    )
+    export = {"exported_at": datetime.utcnow().isoformat(), "tables": {}}
+    with engine.connect() as connection:
         for table in tables:
-            rows = connection.execute(f'SELECT * FROM "{table}"').fetchall()
-            export["tables"][table] = [dict(row) for row in rows]
-        return json.dumps(
-            export,
-            ensure_ascii=False,
-            indent=2,
-            default=str,
-        ).encode("utf-8")
-    finally:
-        connection.close()
+            result = connection.execute(text(f'SELECT * FROM "{table}"'))
+            export["tables"][table] = [dict(row._mapping) for row in result.fetchall()]
+    return json.dumps(
+        export,
+        ensure_ascii=False,
+        indent=2,
+        default=str,
+    ).encode("utf-8")
 
 
 def _excel_backup_bytes() -> bytes:
+    """Exporte toutes les tables en Excel via SQLAlchemy (compatible SQLite et PostgreSQL/Neon)."""
     from openpyxl import Workbook
 
-    database_path = _sqlite_database_path()
-    connection = sqlite3.connect(str(database_path))
-    connection.row_factory = sqlite3.Row
-    try:
-        workbook = Workbook()
-        workbook.remove(workbook.active)
-        tables = [
-            row["name"]
-            for row in connection.execute(
-                "SELECT name FROM sqlite_master "
-                "WHERE type='table' AND name NOT LIKE 'sqlite_%' "
-                "ORDER BY name"
-            )
-        ]
+    inspector = inspect(engine)
+    tables = sorted(
+        name for name in inspector.get_table_names()
+        if not name.startswith("sqlite_")
+    )
+    workbook = Workbook()
+    workbook.remove(workbook.active)
+    with engine.connect() as connection:
         for table in tables:
-            rows = connection.execute(f'SELECT * FROM "{table}"').fetchall()
-            columns = [column[1] for column in connection.execute(
-                f'PRAGMA table_info("{table}")'
-            )]
+            result = connection.execute(text(f'SELECT * FROM "{table}"'))
+            columns = list(result.keys())
+            rows = result.fetchall()
             sheet = workbook.create_sheet(title=table[:31])
             sheet.append(columns)
             for row in rows:
-                sheet.append([row[column] for column in columns])
+                sheet.append([
+                    val.isoformat() if isinstance(val, (datetime, date)) else val
+                    for val in row
+                ])
             for column_index, column_name in enumerate(columns, start=1):
                 sheet.column_dimensions[
                     sheet.cell(1, column_index).column_letter
                 ].width = min(max(len(column_name) + 2, 12), 35)
-        output = io.BytesIO()
-        workbook.save(output)
-        return output.getvalue()
-    finally:
-        connection.close()
+    output = io.BytesIO()
+    workbook.save(output)
+    return output.getvalue()
 
 
 def _seed_initial_data():
@@ -2963,7 +2975,12 @@ def root():
 
 @app.get("/api/v1/health", tags=["Health"])
 def health():
-    return {**HEALTH_PAYLOAD, "public_url": VERIFY_BASE_URL}
+    return {
+        **HEALTH_PAYLOAD,
+        "public_url": VERIFY_BASE_URL,
+        "database": "postgresql" if "postgresql" in DATABASE_URL else "sqlite",
+        "vercel": bool(os.getenv("VERCEL")),
+    }
 
 
 # ── Site web public (page de vérification) servi à la racine du domaine ───────────

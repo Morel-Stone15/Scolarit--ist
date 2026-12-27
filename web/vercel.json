@@ -1,0 +1,25 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "rewrites": [
+    {
+      "source": "/api/:path*",
+      "destination": "https://api.ist-ga.com/api/:path*"
+    },
+    {
+      "source": "/verify/:path*",
+      "destination": "https://api.ist-ga.com/verify/:path*"
+    },
+    {
+      "source": "/etudiant",
+      "destination": "https://api.ist-ga.com/etudiant"
+    },
+    {
+      "source": "/verification-etudiant",
+      "destination": "https://api.ist-ga.com/verification-etudiant"
+    },
+    {
+      "source": "/media/:path*",
+      "destination": "https://api.ist-ga.com/media/:path*"
+    }
+  ]
+}
