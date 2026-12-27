@@ -1,8 +1,8 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "installCommand": "if [ -d web ]; then cd web; fi && npm install --no-audit --no-fund",
-  "buildCommand": "if [ -d web ]; then cd web; fi && npm run build",
-  "outputDirectory": "web/dist",
+  "buildCommand": "if [ -d web ]; then (cd web && npm run build) && rm -rf dist && cp -r web/dist dist; else npm run build; fi",
+  "outputDirectory": "dist",
   "rewrites": [
     {
       "source": "/api/:path*",
