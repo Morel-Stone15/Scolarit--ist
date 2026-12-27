@@ -1,6 +1,6 @@
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker, DeclarativeBase
-from sqlalchemy.pool import StaticPool
+from sqlalchemy.pool import StaticPool, NullPool
 import os
 import tempfile
 from pathlib import Path
@@ -30,12 +30,26 @@ if DATABASE_URL.startswith("sqlite:///"):
         _sqlite_file.parent.mkdir(parents=True, exist_ok=True)
 
 _is_sqlite = "sqlite" in DATABASE_URL
-_engine_kwargs = (
-    {"connect_args": {"check_same_thread": False}, "poolclass": StaticPool}
-    if _is_sqlite
-    else {"pool_pre_ping": True, "pool_recycle": 300}
-)
+_is_memory_sqlite = _is_sqlite and ":memory:" in DATABASE_URL
+if _is_memory_sqlite:
+    _engine_kwargs = {"connect_args": {"check_same_thread": False}, "poolclass": StaticPool}
+elif _is_sqlite:
+    _engine_kwargs = {"connect_args": {"check_same_thread": False, "timeout": 30}, "poolclass": NullPool}
+else:
+    _engine_kwargs = {"pool_pre_ping": True, "pool_recycle": 300}
 engine = create_engine(DATABASE_URL, **_engine_kwargs)
+
+if _is_sqlite and not _is_memory_sqlite:
+    @event.listens_for(engine, "connect")
+    def _set_sqlite_pragma(dbapi_connection, connection_record):
+        cursor = dbapi_connection.cursor()
+        try:
+            cursor.execute("PRAGMA busy_timeout=30000")
+            cursor.execute("PRAGMA journal_mode=WAL")
+        except Exception:
+            pass
+        finally:
+            cursor.close()
 
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 

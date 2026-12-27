@@ -1661,16 +1661,20 @@ def import_diploma_records(
                     "mention": mention.value,
                 }, ensure_ascii=False),
             ))
+            res_student_name = f"{student.last_name} {student.first_name}"
+            res_matricule = student.matricule
+            res_template_name = template.name
+            res_diploma_id = diploma.id
             db.commit()
             created_count += 1
             results.append(schemas.DiplomaImportItemResult(
                 index=idx,
                 status="created",
-                student_name=f"{student.last_name} {student.first_name}",
-                matricule=student.matricule,
-                diploma_type=template.name,
+                student_name=res_student_name,
+                matricule=res_matricule,
+                diploma_type=res_template_name,
                 serial_number=serial,
-                diploma_id=diploma.id,
+                diploma_id=res_diploma_id,
                 message="Diplôme créé avec succès",
             ))
         except Exception as exc:
