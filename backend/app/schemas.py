@@ -529,7 +529,8 @@ class BulkDiplomaPDFRequest(BaseModel):
     filiere: Optional[str] = None
     template_id: Optional[str] = None
     level: Optional[str] = None
-    mode: str = "zip"  # "zip" | "merged"
+    status: Optional[str] = None
+    mode: str = "zip"  # "zip" | "merged" | "grouped_zip"
     force_regenerate: bool = False
 
 

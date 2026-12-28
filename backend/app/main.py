@@ -1753,6 +1753,7 @@ def list_promotion_waves(
     diplomas = db.query(Diploma).all()
     by_obtention_year: dict[str, dict] = {}
     by_academic_year: dict[str, dict] = {}
+    filieres_set: set[str] = set()
 
     for d in diplomas:
         lvl = (
@@ -1761,6 +1762,10 @@ def list_promotion_waves(
             else str(d.template.level) if d.template else "AUTRES"
         )
         bucket_key = lvl if lvl in ("DUT", "LICENCE", "MASTER") else "AUTRES"
+
+        fil = (d.filiere or "").strip()
+        if fil:
+            filieres_set.add(fil)
 
         if d.obtention_date:
             yr = str(d.obtention_date.year)
@@ -1782,6 +1787,7 @@ def list_promotion_waves(
 
     return {
         "total_diplomas": len(diplomas),
+        "filieres": sorted(filieres_set, key=lambda s: s.lower()),
         "by_obtention_year": sorted(
             by_obtention_year.values(),
             key=lambda x: x["year"],
@@ -1806,8 +1812,9 @@ def bulk_download_diplomas(
     """
     Génère (si besoin ou si force_regenerate=True) et télécharge en un seul bloc
     plusieurs diplômes par vague de promotion :
-    - mode="zip"    : archive ZIP classée par Année d'obtention / Type / Filière
-    - mode="merged" : un seul PDF multi-pages prêt à imprimer
+    - mode="zip"         : archive ZIP de PDF individuels (Année / Type / Filière)
+    - mode="merged"      : un seul PDF multi-pages prêt à imprimer
+    - mode="grouped_zip" : archive ZIP contenant un PDF fusionné par promotion et par type
     """
     query = db.query(Diploma)
     if body.diploma_ids:
@@ -1820,13 +1827,25 @@ def bulk_download_diplomas(
         query = query.filter(Diploma.filiere.ilike(f"%{body.filiere.strip()}%"))
     if body.template_id:
         query = query.filter(Diploma.template_id == body.template_id)
+    if body.status:
+        query = query.filter(Diploma.status == body.status.strip().upper())
     if body.level:
-        resolved_level = _resolve_diploma_level(body.level)
-        if not resolved_level:
-            raise HTTPException(400, f"Type de diplôme invalide : {body.level}")
-        query = query.join(DiplomaTemplate, Diploma.template_id == DiplomaTemplate.id).filter(
-            DiplomaTemplate.level == resolved_level
-        )
+        raw_level = body.level.strip().upper()
+        if raw_level == "AUTRES":
+            query = query.join(DiplomaTemplate, Diploma.template_id == DiplomaTemplate.id).filter(
+                DiplomaTemplate.level.notin_([
+                    DiplomaLevel.DUT,
+                    DiplomaLevel.LICENCE,
+                    DiplomaLevel.MASTER,
+                ])
+            )
+        else:
+            resolved_level = _resolve_diploma_level(body.level)
+            if not resolved_level:
+                raise HTTPException(400, f"Type de diplôme invalide : {body.level}")
+            query = query.join(DiplomaTemplate, Diploma.template_id == DiplomaTemplate.id).filter(
+                DiplomaTemplate.level == resolved_level
+            )
 
     diplomas = query.order_by(Diploma.obtention_date.asc(), Diploma.created_at.asc()).all()
     if not diplomas:
@@ -1858,6 +1877,25 @@ def bulk_download_diplomas(
         pdf_entries.append(diploma)
     db.commit()
 
+    level_order = {"DUT": 0, "LICENCE": 1, "MASTER": 2}
+
+    def _diploma_level_str(d: Diploma) -> str:
+        return (
+            d.template.level.value
+            if d.template and hasattr(d.template.level, "value")
+            else str(d.template.level) if d.template else "AUTRES"
+        )
+
+    def _sort_key(d: Diploma):
+        yr = d.obtention_date.year if d.obtention_date else 0
+        lvl = _diploma_level_str(d)
+        fil = (d.filiere or "").lower()
+        ln = (d.student.last_name if d.student else "").lower()
+        fn = (d.student.first_name if d.student else "").lower()
+        return (yr, level_order.get(lvl, 3), lvl, fil, ln, fn, d.serial_number or "")
+
+    pdf_entries.sort(key=_sort_key)
+
     mode = (body.mode or "zip").lower()
     if body.obtention_year:
         label_parts = [f"Promotion_{body.obtention_year}"]
@@ -1884,6 +1922,51 @@ def bulk_download_diplomas(
             media_type="application/pdf",
             headers={
                 "Content-Disposition": f'attachment; filename="IST_Diplomes_{suffix_label}.pdf"',
+            },
+        )
+
+    if mode == "grouped_zip":
+        from pypdf import PdfWriter
+
+        grouped: dict[tuple[str, str], list[Diploma]] = {}
+        for diploma in pdf_entries:
+            if not diploma.pdf_path or not os.path.exists(diploma.pdf_path):
+                continue
+            if diploma.obtention_date:
+                year_label = f"Promotion_{diploma.obtention_date.year}"
+            elif body.academic_year:
+                year_label = f"Annee_{_safe_filename(body.academic_year, 20)}"
+            else:
+                year_label = "Sans_Annee"
+            lvl = _diploma_level_str(diploma)
+            group_label = lvl if lvl in ("DUT", "LICENCE", "MASTER") else "AUTRES"
+            grouped.setdefault((year_label, group_label), []).append(diploma)
+
+        single_year = len({k[0] for k in grouped}) == 1
+        sorted_keys = sorted(
+            grouped.keys(),
+            key=lambda k: (k[0], level_order.get(k[1], 3), k[1]),
+        )
+
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as archive:
+            for year_label, group_label in sorted_keys:
+                writer = PdfWriter()
+                try:
+                    for diploma in grouped[(year_label, group_label)]:
+                        writer.append(diploma.pdf_path)
+                    pdf_buf = io.BytesIO()
+                    writer.write(pdf_buf)
+                finally:
+                    writer.close()
+                pdf_filename = f"IST_Diplomes_{year_label}_{group_label}.pdf"
+                arc_name = pdf_filename if single_year else f"{year_label}/{pdf_filename}"
+                archive.writestr(arc_name, pdf_buf.getvalue())
+        return Response(
+            content=buf.getvalue(),
+            media_type="application/zip",
+            headers={
+                "Content-Disposition": f'attachment; filename="IST_Diplomes_{suffix_label}_PDF_Par_Groupe.zip"',
             },
         )
 
@@ -1927,7 +2010,7 @@ def bulk_download_diplomas(
             },
         )
 
-    raise HTTPException(400, "Mode invalide. Utilisez 'zip' ou 'merged'.")
+    raise HTTPException(400, "Mode invalide. Utilisez 'zip', 'merged' ou 'grouped_zip'.")
 
 
 @app.post(
