@@ -300,6 +300,41 @@ export async function apiDownloadBlob(path, options = {}, fallbackFilename = "te
   return filename;
 }
 
+export async function apiPreviewBlob(path, options = {}) {
+  const response = await apiFetch(path, { ...options, rawResponse: true });
+  const blob = await response.blob();
+  const url = URL.createObjectURL(blob);
+  window.open(url, "_blank", "noopener,noreferrer");
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+  return url;
+}
+
+export function pickFiles({ accept = "*/*", multiple = false } = {}) {
+  return new Promise((resolve) => {
+    const input = document.createElement("input");
+    input.type = "file";
+    input.accept = accept;
+    input.multiple = multiple;
+    input.style.display = "none";
+
+    let settled = false;
+    const finish = (files) => {
+      if (settled) return;
+      settled = true;
+      input.remove();
+      resolve(files);
+    };
+
+    input.addEventListener("change", () => {
+      finish(Array.from(input.files || []));
+    });
+    input.addEventListener("cancel", () => finish([]));
+
+    document.body.appendChild(input);
+    input.click();
+  });
+}
+
 export async function login(email, password) {
   const data = await apiFetch("/auth/login", {
     method: "POST",
