@@ -18,6 +18,7 @@ import {
   EmptyState,
   ISTButton,
   ISTCard,
+  ISTCheckbox,
   ISTInput,
   ISTModal,
   ISTPicker,
@@ -78,6 +79,34 @@ export default function ConfigScreen({
   const [historyPwdOpen, setHistoryPwdOpen] = useState(false);
   const [historyRecords, setHistoryRecords] = useState(null);
 
+  // Supabase Cloud DB
+  const [dbStatus, setDbStatus] = useState(null);
+  const [supaDbUrl, setSupaDbUrl] = useState("");
+  const [supaUrl, setSupaUrl] = useState("");
+  const [supaAnonKey, setSupaAnonKey] = useState("");
+  const [supaServiceKey, setSupaServiceKey] = useState("");
+  const [supaBucket, setSupaBucket] = useState("ist-media");
+  const [supaEnabled, setSupaEnabled] = useState(true);
+  const [supaTestMsg, setSupaTestMsg] = useState("");
+  const [supaTestOk, setSupaTestOk] = useState(null);
+  const [testingSupa, setTestingSupa] = useState(false);
+  const [supaAction, setSupaAction] = useState(null); // null | "save" | "migrate"
+  const [supaReport, setSupaReport] = useState(null);
+
+  async function loadDbStatus() {
+    try {
+      const s = await apiGet("/admin/database/status");
+      setDbStatus(s);
+      if (s?.supabase_config) {
+        setSupaUrl(s.supabase_config.supabase_url || "");
+        setSupaBucket(s.supabase_config.storage_bucket || "ist-media");
+        setSupaEnabled(Boolean(s.supabase_config.enabled ?? true));
+      }
+    } catch {
+      // ignore if endpoint unavailable on older server
+    }
+  }
+
   useEffect(() => {
     apiGet("/auth/me")
       .then((me) => {
@@ -103,6 +132,7 @@ export default function ConfigScreen({
       apiGet("/users")
         .then((list) => setUsers(Array.isArray(list) ? list : []))
         .catch(() => {});
+      loadDbStatus();
     }
   }, [canEdit, isAdmin]);
 
@@ -231,6 +261,61 @@ export default function ConfigScreen({
       setUsers(Array.isArray(list) ? list : []);
     } catch {
       // ignore
+    }
+  }
+
+  async function handleTestSupabase() {
+    if (!supaDbUrl.trim()) {
+      showToast?.("Veuillez saisir l'URL PostgreSQL Supabase (SUPABASE_DB_URL).", "error");
+      return;
+    }
+    setTestingSupa(true);
+    setSupaTestMsg("Test de connexion à Supabase…");
+    setSupaTestOk(null);
+    try {
+      const res = await apiPost("/admin/database/test", { db_url: supaDbUrl.trim() });
+      setSupaTestOk(true);
+      setSupaTestMsg(
+        `✅ Connexion réussie (${res.backend.toUpperCase()} • ${res.version} • ${res.latency_ms} ms • ${res.existing_tables.length} table(s))`,
+      );
+      showToast?.("Connexion Supabase validée !", "success");
+    } catch (err) {
+      setSupaTestOk(false);
+      setSupaTestMsg(`❌ ${err.message}`);
+      showToast?.(err.message, "error");
+    } finally {
+      setTestingSupa(false);
+    }
+  }
+
+  async function handleSupaPasswordConfirm(password) {
+    const mode = supaAction;
+    if (!mode) return;
+    const payload = {
+      db_url: supaDbUrl.trim(),
+      supabase_url: supaUrl.trim() || undefined,
+      anon_key: supaAnonKey.trim() || undefined,
+      service_role_key: supaServiceKey.trim() || undefined,
+      storage_bucket: supaBucket.trim() || "ist-media",
+      enabled: supaEnabled,
+      password,
+    };
+    try {
+      if (mode === "save") {
+        const res = await apiPut("/admin/database/config", payload);
+        setSupaAction(null);
+        setSupaAnonKey("");
+        setSupaServiceKey("");
+        await loadDbStatus();
+        showToast?.(res.message || "Configuration Supabase enregistrée.", "success");
+      } else if (mode === "migrate") {
+        const res = await apiPost("/admin/database/migrate-to-supabase", payload);
+        setSupaAction(null);
+        setSupaReport(res);
+        showToast?.(res.message || "Migration Supabase terminée !", "success");
+      }
+    } catch (err) {
+      showToast?.(err.message, "error");
     }
   }
 
@@ -386,6 +471,194 @@ export default function ConfigScreen({
         </ISTCard>
       )}
 
+      {/* Supabase Cloud Database */}
+      {isAdmin && (
+        <ISTCard>
+          <View style={styles.headRow}>
+            <Text style={[styles.cardTitle, { marginBottom: 0 }]}>
+              ☁️ Base de données Cloud (Supabase)
+            </Text>
+            {dbStatus?.backend && (
+              <View
+                style={[
+                  styles.dbBadge,
+                  {
+                    backgroundColor:
+                      dbStatus.backend === "supabase"
+                        ? "rgba(39, 174, 96, 0.2)"
+                        : dbStatus.backend === "postgresql"
+                        ? "rgba(46, 134, 171, 0.2)"
+                        : "rgba(200, 169, 81, 0.2)",
+                  },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.dbBadgeText,
+                    {
+                      color:
+                        dbStatus.backend === "supabase"
+                          ? "#58D68D"
+                          : dbStatus.backend === "postgresql"
+                          ? "#6CC6EA"
+                          : COLORS.gold,
+                    },
+                  ]}
+                >
+                  {String(dbStatus.backend).toUpperCase()}
+                </Text>
+              </View>
+            )}
+          </View>
+
+          {dbStatus && (
+            <View style={styles.dbInfoBox}>
+              <Text style={styles.itemSub}>
+                Base active : {dbStatus.active_url_masked}
+              </Text>
+              <Text style={styles.itemSub}>
+                Données actuelles : {dbStatus.counts?.students ?? 0} étudiant(s) •{" "}
+                {dbStatus.counts?.diplomas ?? 0} diplôme(s) •{" "}
+                {dbStatus.counts?.specialities ?? 0} spécialité(s) •{" "}
+                {dbStatus.counts?.users ?? 0} utilisateur(s)
+              </Text>
+              {dbStatus.supabase_config?.has_db_url && (
+                <Text style={[styles.itemSub, { color: COLORS.gold }]}>
+                  Config Supabase enregistrée : {dbStatus.supabase_config.db_url_masked}
+                </Text>
+              )}
+              {dbStatus.env_override && (
+                <Text style={[styles.itemSub, { color: "#F7BE59" }]}>
+                  ℹ Une variable d'environnement hébergeur (SUPABASE_DB_URL / DATABASE_URL) est active et prioritaire.
+                </Text>
+              )}
+            </View>
+          )}
+
+          <ISTInput
+            label="URL PostgreSQL Supabase (SUPABASE_DB_URL)"
+            value={supaDbUrl}
+            onChangeText={setSupaDbUrl}
+            placeholder="postgresql://postgres.[ref]:[mot_de_passe]@aws-0-eu-west-3.pooler.supabase.com:6543/postgres"
+            helper="Récupérable dans Supabase → Project Settings → Database → Connection string (Transaction Pooler URI)."
+          />
+
+          <View style={styles.grid}>
+            <ISTInput
+              label="URL du projet Supabase (optionnel)"
+              value={supaUrl}
+              onChangeText={setSupaUrl}
+              placeholder="https://xxxxxxxxxxxx.supabase.co"
+              style={styles.half}
+            />
+            <ISTInput
+              label="Bucket Storage (optionnel)"
+              value={supaBucket}
+              onChangeText={setSupaBucket}
+              placeholder="ist-media"
+              style={styles.half}
+            />
+            <ISTInput
+              label={
+                dbStatus?.supabase_config?.has_anon_key
+                  ? "Clé Anon (déjà enregistrée — laisser vide pour conserver)"
+                  : "Clé publique Anon (SUPABASE_ANON_KEY, optionnel)"
+              }
+              value={supaAnonKey}
+              onChangeText={setSupaAnonKey}
+              placeholder="eyJhbGci..."
+              secureTextEntry
+              style={styles.half}
+            />
+            <ISTInput
+              label={
+                dbStatus?.supabase_config?.has_service_role_key
+                  ? "Clé Service Role (déjà enregistrée — laisser vide pour conserver)"
+                  : "Clé Service Role (SUPABASE_SERVICE_ROLE_KEY, optionnel)"
+              }
+              value={supaServiceKey}
+              onChangeText={setSupaServiceKey}
+              placeholder="eyJhbGci..."
+              secureTextEntry
+              style={styles.half}
+            />
+          </View>
+
+          <ISTCheckbox
+            label="Activer Supabase au prochain redémarrage du serveur"
+            checked={supaEnabled}
+            onChange={setSupaEnabled}
+            style={{ marginBottom: 12 }}
+          />
+
+          <View style={[styles.btnRow, { justifyContent: "flex-start" }]}>
+            <ISTButton
+              title="🔌 Tester la connexion"
+              variant="accent"
+              size="sm"
+              loading={testingSupa}
+              onPress={handleTestSupabase}
+            />
+            <ISTButton
+              title="💾 Enregistrer les paramètres"
+              variant="success"
+              size="sm"
+              onPress={() => {
+                if (!supaDbUrl.trim() && !dbStatus?.supabase_config?.has_db_url) {
+                  showToast?.("Veuillez saisir l'URL PostgreSQL Supabase.", "error");
+                  return;
+                }
+                setSupaAction("save");
+              }}
+            />
+            <ISTButton
+              title="🚀 Migrer les données vers Supabase"
+              variant="gold"
+              size="sm"
+              onPress={() => {
+                if (!supaDbUrl.trim() && !dbStatus?.supabase_config?.has_db_url) {
+                  showToast?.("Veuillez saisir l'URL PostgreSQL Supabase.", "error");
+                  return;
+                }
+                setSupaAction("migrate");
+              }}
+            />
+          </View>
+
+          {!!supaTestMsg && (
+            <Text
+              style={[
+                styles.statusText,
+                {
+                  color:
+                    supaTestOk === true
+                      ? "#58D68D"
+                      : supaTestOk === false
+                      ? "#F1948A"
+                      : COLORS.muted,
+                  fontWeight: "600",
+                },
+              ]}
+            >
+              {supaTestMsg}
+            </Text>
+          )}
+
+          {supaReport && (
+            <View style={styles.supaReportBox}>
+              <Text style={styles.supaReportTitle}>
+                ✔ {supaReport.message}
+              </Text>
+              {Object.entries(supaReport.migrated_counts || {}).map(([tbl, cnt]) => (
+                <Text key={tbl} style={styles.itemSub}>
+                  • {tbl} : {cnt} enregistrement(s)
+                </Text>
+              ))}
+            </View>
+          )}
+        </ISTCard>
+      )}
+
       {editingTpl && (
         <TemplateModal
           tpl={editingTpl}
@@ -441,6 +714,24 @@ export default function ConfigScreen({
         confirmVariant="gold"
         onCancel={() => setHistoryPwdOpen(false)}
         onConfirm={loadHistory}
+      />
+
+      <PasswordModal
+        visible={Boolean(supaAction)}
+        title={
+          supaAction === "migrate"
+            ? "🚀 Confirmer la migration vers Supabase"
+            : "☁️ Enregistrer la configuration Supabase"
+        }
+        prompt={
+          supaAction === "migrate"
+            ? "Entrez votre mot de passe administrateur pour copier toutes les tables locales (étudiants, diplômes, modèles, filières, utilisateurs) vers Supabase sans supprimer la base locale."
+            : "Entrez votre mot de passe administrateur pour enregistrer les paramètres Supabase."
+        }
+        confirmLabel={supaAction === "migrate" ? "Lancer la migration" : "Enregistrer"}
+        confirmVariant={supaAction === "migrate" ? "gold" : "success"}
+        onCancel={() => setSupaAction(null)}
+        onConfirm={handleSupaPasswordConfirm}
       />
 
       <ISTModal
@@ -728,5 +1019,41 @@ const styles = StyleSheet.create({
     color: COLORS.gold,
     fontSize: 11,
     fontWeight: "800",
+  },
+  dbBadge: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: COLORS.borderLight,
+  },
+  dbBadgeText: {
+    fontSize: 11,
+    fontWeight: "800",
+    letterSpacing: 0.5,
+  },
+  dbInfoBox: {
+    backgroundColor: COLORS.bgMid,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: 8,
+    padding: 10,
+    marginBottom: 12,
+    gap: 3,
+  },
+  supaReportBox: {
+    marginTop: 12,
+    backgroundColor: "rgba(39, 174, 96, 0.14)",
+    borderWidth: 1,
+    borderColor: COLORS.success,
+    borderRadius: 8,
+    padding: 10,
+    gap: 2,
+  },
+  supaReportTitle: {
+    color: "#58D68D",
+    fontSize: 12,
+    fontWeight: "800",
+    marginBottom: 4,
   },
 });

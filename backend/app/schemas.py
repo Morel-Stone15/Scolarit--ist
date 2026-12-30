@@ -387,6 +387,20 @@ class BackupRequest(BaseModel):
     password: str
 
 
+class SupabaseTestInput(BaseModel):
+    db_url: str
+
+
+class SupabaseConfigInput(BaseModel):
+    db_url: str
+    supabase_url: Optional[str] = None
+    anon_key: Optional[str] = None
+    service_role_key: Optional[str] = None
+    storage_bucket: Optional[str] = "ist-media"
+    enabled: bool = True
+    password: Optional[str] = None
+
+
 class DiplomaImportItem(BaseModel):
     serial_number: Optional[str] = None
     last_name: str

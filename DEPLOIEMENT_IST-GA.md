@@ -68,3 +68,20 @@ Chez votre bureau d'enregistrement de nom de domaine, créez les enregistrements
 
 Les nouveaux diplômes générés sur le serveur utilisent automatiquement `https://ist-ga.com/verify/...`.  
 Pour régénérer d'anciens diplômes afin que leurs QR codes pointent vers `https://ist-ga.com`, ouvrez **Diplômes → 📦 Par promotion**, cochez **« Régénérer tous les PDF et QR codes »** et téléchargez la vague.
+
+---
+
+## 6. Base de données Cloud Supabase (recommandé pour élargir la capacité cloud)
+
+La plateforme supporte nativement **Supabase (PostgreSQL Cloud)** en remplacement ou extension de SQLite :
+
+1. Créez un projet gratuit sur **supabase.com**.
+2. Récupérez l'URI de connexion dans **Project Settings → Database → Connection string → URI** (choisissez **Transaction Pooler**, port `6543`).
+3. Deux façons de connecter Supabase :
+   - **Depuis l'interface web (administrateur)** : ouvrez **Configuration → ☁️ Base de données Cloud (Supabase)**, collez l'URI `SUPABASE_DB_URL`, cliquez sur **🔌 Tester la connexion**, puis **🚀 Migrer les données vers Supabase** (copie toutes vos tables sans rien effacer en local) et enfin **💾 Enregistrer les paramètres**.
+   - **Par variables d'environnement (Render / VPS / Vercel)** : renseignez `SUPABASE_DB_URL` (et optionnellement `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_STORAGE_BUCKET=ist-media`).
+   - **Via script CLI** :
+     ```bash
+     py -3 backend/scripts/migrate_to_supabase.py "postgresql://postgres.[ref]:[mot_de_passe]@aws-0-eu-west-3.pooler.supabase.com:6543/postgres"
+     ```
+4. Le backend ajoute automatiquement `sslmode=require` et `prepare_threshold=None` (compatible PgBouncer Supabase) pour `psycopg` 3.

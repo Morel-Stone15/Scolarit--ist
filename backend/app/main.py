@@ -13,6 +13,7 @@ import uuid
 import shutil
 import zipfile
 import html
+import time
 from collections import Counter
 from datetime import datetime, date
 from pathlib import Path
@@ -27,7 +28,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from sqlalchemy import inspect, text, extract, func
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, sessionmaker
 import sys
 
 # Ensure backend directory is in sys.path
@@ -35,7 +36,20 @@ backend_dir = str(Path(__file__).resolve().parent.parent)
 if backend_dir not in sys.path:
     sys.path.insert(0, backend_dir)
 
-from app.database import Base, engine, get_db, DATABASE_URL
+from app.database import (
+    Base,
+    engine,
+    get_db,
+    DATABASE_URL,
+    DATABASE_BACKEND,
+    DB_ENV_OVERRIDE,
+    normalize_database_url,
+    build_engine_for_url,
+    mask_database_url,
+    detect_database_backend,
+    supabase_config_path,
+    load_saved_supabase_config,
+)
 from app import models, schemas
 from app.models import (
     User, Student, Diploma, Speciality, DiplomaTemplate,
@@ -3137,6 +3151,238 @@ def dashboard(
     )
 
 
+# ══════════════════════════════════════════════════════════════════════════════
+#  ADMIN — BASE DE DONNÉES CLOUD (SUPABASE / POSTGRESQL)
+# ══════════════════════════════════════════════════════════════════════════════
+
+def _validate_db_url_scheme(raw_url: str) -> str:
+    url = str(raw_url or "").strip()
+    if not url:
+        raise HTTPException(400, "L'URL de la base de données Supabase est obligatoire.")
+    if not url.startswith(("postgres://", "postgresql://", "postgresql+psycopg://", "sqlite:///")):
+        raise HTTPException(
+            400,
+            "Format d'URL invalide. Utilisez une URI PostgreSQL Supabase commençant par postgresql:// ou postgres://.",
+        )
+    return normalize_database_url(url)
+
+
+@app.get("/api/v1/admin/database/status", tags=["Admin BDD"])
+def get_database_status(
+    current_user: User = Depends(_require_role(UserRole.SUPER_ADMIN, UserRole.ADMIN)),
+    db: Session = Depends(get_db),
+):
+    """Retourne l'état de la base active, les compteurs et la configuration Supabase (masquée)."""
+    saved = load_saved_supabase_config()
+    saved_url = str(saved.get("db_url") or "").strip()
+    counts = {
+        "users": db.query(func.count(User.id)).scalar() or 0,
+        "specialities": db.query(func.count(Speciality.id)).scalar() or 0,
+        "diploma_templates": db.query(func.count(DiplomaTemplate.id)).scalar() or 0,
+        "students": db.query(func.count(Student.id)).scalar() or 0,
+        "diplomas": db.query(func.count(Diploma.id)).scalar() or 0,
+    }
+    return {
+        "backend": DATABASE_BACKEND,
+        "active_url_masked": mask_database_url(DATABASE_URL),
+        "env_override": DB_ENV_OVERRIDE,
+        "counts": counts,
+        "supabase_config": {
+            "enabled": bool(saved.get("enabled", False)),
+            "db_url_masked": mask_database_url(saved_url),
+            "has_db_url": bool(saved_url),
+            "supabase_url": str(saved.get("supabase_url") or os.getenv("SUPABASE_URL") or ""),
+            "storage_bucket": str(saved.get("storage_bucket") or os.getenv("SUPABASE_STORAGE_BUCKET") or "ist-media"),
+            "has_anon_key": bool(saved.get("anon_key") or os.getenv("SUPABASE_ANON_KEY")),
+            "has_service_role_key": bool(saved.get("service_role_key") or os.getenv("SUPABASE_SERVICE_ROLE_KEY")),
+        },
+    }
+
+
+@app.post("/api/v1/admin/database/test", tags=["Admin BDD"])
+def test_supabase_connection(
+    body: schemas.SupabaseTestInput,
+    current_user: User = Depends(_require_role(UserRole.SUPER_ADMIN, UserRole.ADMIN)),
+):
+    """Teste la connectivité vers une base PostgreSQL Supabase sans modifier la base active."""
+    normalized = _validate_db_url_scheme(body.db_url)
+    test_engine = None
+    t0 = time.perf_counter()
+    try:
+        test_engine = build_engine_for_url(normalized)
+        with test_engine.connect() as conn:
+            conn.execute(text("SELECT 1"))
+            version_str = "SQLite"
+            if "postgresql" in normalized:
+                version_row = conn.execute(text("SELECT version()")).scalar()
+                version_str = str(version_row or "PostgreSQL").split(",")[0]
+        latency_ms = round((time.perf_counter() - t0) * 1000, 1)
+        existing_tables = sorted(inspect(test_engine).get_table_names())
+        return {
+            "ok": True,
+            "backend": detect_database_backend(normalized),
+            "url_masked": mask_database_url(normalized),
+            "version": version_str,
+            "latency_ms": latency_ms,
+            "existing_tables": existing_tables,
+        }
+    except Exception as exc:
+        raise HTTPException(
+            400,
+            f"Connexion impossible à Supabase / PostgreSQL : {exc}",
+        )
+    finally:
+        if test_engine is not None:
+            test_engine.dispose()
+
+
+@app.put("/api/v1/admin/database/config", tags=["Admin BDD"])
+def save_supabase_config(
+    body: schemas.SupabaseConfigInput,
+    current_user: User = Depends(_require_role(UserRole.SUPER_ADMIN, UserRole.ADMIN)),
+    db: Session = Depends(get_db),
+):
+    """Enregistre la configuration Supabase de façon persistante (protégée par mot de passe admin)."""
+    if not body.password or not verify_password(body.password, current_user.password_hash):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Mot de passe administrateur incorrect.",
+        )
+
+    existing = load_saved_supabase_config()
+    raw_db_url = body.db_url.strip() or str(existing.get("db_url") or "").strip()
+    normalized = _validate_db_url_scheme(raw_db_url)
+
+    data = {
+        "db_url": normalized,
+        "supabase_url": (body.supabase_url or "").strip(),
+        "anon_key": (body.anon_key or "").strip() or str(existing.get("anon_key") or ""),
+        "service_role_key": (body.service_role_key or "").strip() or str(existing.get("service_role_key") or ""),
+        "storage_bucket": (body.storage_bucket or "ist-media").strip() or "ist-media",
+        "enabled": bool(body.enabled),
+        "updated_at": datetime.utcnow().isoformat(),
+    }
+    cfg_path = supabase_config_path()
+    cfg_path.parent.mkdir(parents=True, exist_ok=True)
+    cfg_path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    # Audit log sans jamais stocker de mot de passe ou de clé secrète
+    db.add(AuditLog(
+        id=str(uuid.uuid4()),
+        user_id=current_user.id,
+        action="UPDATE_SUPABASE_CONFIG",
+        table_name="system_config",
+        record_id="supabase",
+        new_values=json.dumps({
+            "backend": detect_database_backend(normalized),
+            "supabase_url": data["supabase_url"],
+            "storage_bucket": data["storage_bucket"],
+            "enabled": data["enabled"],
+        }, ensure_ascii=False),
+    ))
+    db.commit()
+
+    return {
+        "saved": True,
+        "active_on_restart": True,
+        "db_url_masked": mask_database_url(normalized),
+        "env_override": DB_ENV_OVERRIDE,
+        "message": (
+            "Configuration Supabase enregistrée. Elle sera active au prochain redémarrage du serveur."
+            + (" (Attention : une variable d'environnement DATABASE_URL/SUPABASE_DB_URL est prioritaire.)" if DB_ENV_OVERRIDE else "")
+        ),
+    }
+
+
+@app.post("/api/v1/admin/database/migrate-to-supabase", tags=["Admin BDD"])
+def migrate_database_to_supabase(
+    body: schemas.SupabaseConfigInput,
+    current_user: User = Depends(_require_role(UserRole.SUPER_ADMIN, UserRole.ADMIN)),
+    db: Session = Depends(get_db),
+):
+    """
+    Migre toutes les tables de la base active vers une base cloud Supabase / PostgreSQL
+    de façon idempotente (merge par clé primaire, sans écraser la base source).
+    """
+    if not body.password or not verify_password(body.password, current_user.password_hash):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Mot de passe administrateur incorrect.",
+        )
+
+    existing = load_saved_supabase_config()
+    raw_db_url = body.db_url.strip() or str(existing.get("db_url") or "").strip()
+    target_url = _validate_db_url_scheme(raw_db_url)
+    if target_url == DATABASE_URL:
+        raise HTTPException(400, "La base cible est identique à la base active.")
+
+    migration_order = (
+        User,
+        Speciality,
+        DiplomaTemplate,
+        Student,
+        Diploma,
+        QRCodeScan,
+        AuditLog,
+    )
+    target_engine = None
+    target_db = None
+    migrated_counts: dict[str, int] = {}
+
+    try:
+        target_engine = build_engine_for_url(target_url)
+        Base.metadata.create_all(bind=target_engine)
+        TargetSession = sessionmaker(autocommit=False, autoflush=False, bind=target_engine)
+        target_db = TargetSession()
+
+        for model in migration_order:
+            table_name = model.__tablename__
+            rows = db.query(model).all()
+            cols = [col.name for col in model.__table__.columns]
+            for obj in rows:
+                row_data = {col: getattr(obj, col) for col in cols}
+                target_db.merge(model(**row_data))
+            target_db.commit()
+            migrated_counts[table_name] = len(rows)
+
+        total_records = sum(migrated_counts.values())
+        db.add(AuditLog(
+            id=str(uuid.uuid4()),
+            user_id=current_user.id,
+            action="MIGRATE_TO_SUPABASE",
+            table_name="system_config",
+            record_id="supabase",
+            new_values=json.dumps({
+                "target_backend": detect_database_backend(target_url),
+                "migrated_counts": migrated_counts,
+                "total_records": total_records,
+            }, ensure_ascii=False),
+        ))
+        db.commit()
+
+        return {
+            "ok": True,
+            "message": f"Migration vers Supabase terminée ({total_records} enregistrement(s) copié(s)).",
+            "target_url_masked": mask_database_url(target_url),
+            "migrated_counts": migrated_counts,
+            "total_records": total_records,
+        }
+    except HTTPException:
+        raise
+    except Exception as exc:
+        if target_db is not None:
+            target_db.rollback()
+        raise HTTPException(
+            500,
+            f"Échec de la migration vers Supabase : {exc}",
+        )
+    finally:
+        if target_db is not None:
+            target_db.close()
+        if target_engine is not None:
+            target_engine.dispose()
+
+
 # ── Health check ───────────────────────────────────────────────────────────────
 HEALTH_PAYLOAD = {"status": "ok", "app": "IST Diploma Management API", "version": "1.0.0"}
 
@@ -3152,6 +3398,7 @@ def health():
         **HEALTH_PAYLOAD,
         "public_url": VERIFY_BASE_URL,
         "database": "postgresql" if "postgresql" in DATABASE_URL else "sqlite",
+        "database_backend": DATABASE_BACKEND,
         "vercel": bool(os.getenv("VERCEL")),
     }
 

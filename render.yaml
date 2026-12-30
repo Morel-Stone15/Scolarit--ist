@@ -23,6 +23,12 @@ services:
     envVars:
       - key: DATABASE_URL
         value: sqlite:////data/ist_diplomes.db
+      - key: SUPABASE_DB_URL
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_STORAGE_BUCKET
+        value: ist-media
       - key: MEDIA_DIR
         value: /data/media
       - key: VERIFY_BASE_URL
